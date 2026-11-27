@@ -1,0 +1,311 @@
+{
+  "name": "Scrouping Alternance",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "66a42f83-1e81-41ff-9ff4-d60f6447cf84",
+      "name": "Déclencheur Hebdo (Lundi 9h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        64,
+        -224
+      ],
+      "notes": "Lance automatiquement le workflow chaque lundi matin."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to the JSON of each one\nreturn [\n  { json: { city_name: \"Bordeaux\", commune_code: \"33063\" } },\n  { json: { city_name: \"Paris\", commune_code: \"75056\" } }\n];"
+      },
+      "id": "b6919aed-1425-496d-a4c2-a13a7345948c",
+      "name": "Liste Villes Cibles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        -224
+      ],
+      "notes": "Définit Bordeaux (33063) et Paris (75056) comme zones de recherche."
+    },
+    {
+      "parameters": {
+        "url": "https://api.francetravail.io/partenaire/labonneboite/v2/recherche",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "oAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "rome",
+              "value": "M1805"
+            },
+            {
+              "name": "citycode",
+              "value": "={{ $json.commune_code }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "531bc9fe-73c8-4dbe-ac7d-e01527db5c27",
+      "name": "API La Bonne Boîte (Entreprises)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        496,
+        -224
+      ],
+      "retryOnFail": true,
+      "maxTries": 4,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "oAuth2Api": {
+          "id": "YOUR_FRANCE_TRAVAIL_OAUTH2_CREDENTIAL_ID",
+          "name": "France Travail OAuth2 (La Bonne Boîte)"
+        }
+      },
+      "notes": "Récupère les entreprises qui recrutent sur le code ROME M1805."
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "items",
+        "options": {}
+      },
+      "id": "aceafb70-7bde-4244-ba99-ba5b7d813c23",
+      "name": "Séparer Entreprises (Items)",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        704,
+        -224
+      ],
+      "notes": "Découpe la liste brute de l'API en éléments individuels."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://places.googleapis.com/v1/places:searchText",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Goog-FieldMask",
+              "value": "places.displayName,places.formattedAddress,places.websiteUri"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"textQuery\": \"{{ $json.company_name }} {{ $json.city }}\"}",
+        "options": {}
+      },
+      "id": "7cd01fe8-8762-4cc8-b994-c70400f56ad1",
+      "name": "API Google Places (Site & Adresse)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        928,
+        -224
+      ],
+      "credentials": {
+        "httpTemplatedCustomAuth": {
+          "id": "YOUR_GOOGLE_PLACES_API_CREDENTIAL_ID",
+          "name": "Google Places API Key"
+        }
+      },
+      "notes": "Cherche le site web et l'adresse postale de chaque entreprise."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parcours des résultats Google Places et association avec les données La Bonne Boîte\nreturn $input.all().map((item, index) => {\n  const places = item.json.places;\n  \n  // Extraction du premier résultat Google Places (site web + adresse)\n  const website = (places && places.length > 0) ? places[0].websiteUri : null;\n  const formattedAddress = (places && places.length > 0) ? places[0].formattedAddress : null;\n\n  // Récupération de l'item d'origine du nœud Split Out\n  const originalCompany = $(\"Séparer Entreprises (Items)\").itemMatching(index).json;\n\n  return {\n    json: {\n      ...originalCompany,\n      website_url: website,\n      google_address: formattedAddress\n    }\n  };\n});"
+      },
+      "id": "771975f6-27ac-4864-8cf7-804e01da9ce1",
+      "name": "Fusionner Infos & Google Places",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        64
+      ],
+      "notes": "Associe l'URL du site web aux données initiales de l'entreprise."
+    },
+    {
+      "parameters": {
+        "url": "https://recherche-entreprises.api.gouv.fr/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.siret }}"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 500
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "0947869e-7c91-439f-a5dc-e210690760df",
+      "name": "API Recherche Entreprises (Dirigeants)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        336,
+        64
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "notes": "Interroge la base officielle de l'État via le numéro SIRET."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map((item, index) => {\n  const results = item.json.results;\n  let leaderName = \"Non spécifié\";\n  let leaderRole = \"Non spécifié\";\n\n  if (results && results.length > 0) {\n    const dirigeants = results[0].dirigeants || [];\n    const isLeadershipRole = d => /pr[ée]sident|directeur g[ée]n[ée]ral|g[ée]rant/i.test(d.qualite || \"\") && !/commissaire|suppl[ée]ant/i.test(d.qualite || \"\");\n    const leaders = dirigeants.filter(isLeadershipRole);\n    const leader = leaders.find(d => d.type_dirigeant === \"personne physique\") || leaders[0];\n    \n    if (leader) {\n      leaderName = leader.nom ? `${leader.prenoms || ''} ${leader.nom}`.trim() : (leader.denomination || \"Non spécifié\");\n      leaderRole = leader.qualite || \"Dirigeant\";\n    }\n  }\n\n  const baseCompany = $(\"Fusionner Infos & Google Places\").itemMatching(index).json;\n  const companyName = baseCompany.company_name || \"\";\n  const city = baseCompany.city || \"\";\n\n  const queryCTO = encodeURIComponent(`site:linkedin.com/in/ (\"CTO\" OR \"Tech Lead\" OR \"Directeur Technique\" OR \"Engineering Manager\") \"${companyName}\" \"${city}\"`);\n  const queryRH = encodeURIComponent(`site:linkedin.com/in/ (\"Recruteur\" OR \"Talent Acquisition\" OR \"RH\" OR \"Responsable Recrutement\") \"${companyName}\"`);\n  const queryCompanyLinkedIn = encodeURIComponent(`site:linkedin.com/company \"${companyName}\"`);\n\n  return {\n    json: {\n      ...baseCompany,\n      leader_name: leaderName,\n      leader_role: leaderRole,\n      search_linkedin_cto: `https://www.google.com/search?q=${queryCTO}`,\n      search_linkedin_rh: `https://www.google.com/search?q=${queryRH}`,\n      search_linkedin_company: `https://www.google.com/search?q=${queryCompanyLinkedIn}`,\n      // Cases vides ou valeurs par défaut pour le Sheet\n      stack_technique: \"\",\n      projets_majeurs: \"\",\n      usage_ia: \"\"\n    }\n  };\n});"
+      },
+      "id": "8fee8df3-7b89-4617-8916-4527cf980028",
+      "name": "Extraire Dirigeant & Liens LinkedIn",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        64
+      ],
+      "notes": "Récupère le nom du dirigeant et génère les liens de recherche Google/LinkedIn (CTO, RH)."
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Listes Entreprises : Recherche Alternance en France",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Feuille 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Entreprise": "={{ $json.company_name }}",
+            "Ville": "={{ $json.city }}",
+            "SIRET": "={{ $json.siret }}",
+            "Dirigeant": "={{ $json.leader_name }} ({{ $json.leader_role }})",
+            "Stack Technique": "={{ $json.stack_technique }}",
+            "Projets / Activité": "={{ $json.projets_majeurs }}",
+            "Usage IA": "={{ $json.usage_ia }}",
+            "LinkedIn CTO (To)": "={{ $json.search_linkedin_cto }}",
+            "LinkedIn RH (Cc)": "={{ $json.search_linkedin_rh }}",
+            "LinkedIn Entreprise": "={{ $json.search_linkedin_company }}"
+          },
+          "matchingColumns": [
+            "SIRET"
+          ],
+          "schema": [
+            { "id": "Entreprise", "displayName": "Entreprise", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Ville", "displayName": "Ville", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "SIRET", "displayName": "SIRET", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Dirigeant", "displayName": "Dirigeant", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Stack Technique", "displayName": "Stack Technique", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Projets / Activité", "displayName": "Projets / Activité", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "Usage IA", "displayName": "Usage IA", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "LinkedIn CTO (To)", "displayName": "LinkedIn CTO (To)", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "LinkedIn RH (Cc)", "displayName": "LinkedIn RH (Cc)", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false },
+            { "id": "LinkedIn Entreprise", "displayName": "LinkedIn Entreprise", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true, "removed": false }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "746009bc-e06b-4989-b9a8-337f262cdb26",
+      "name": "Enregistrer dans Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        880,
+        64
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "notes": "Ajoute ou met à jour la ligne de l'entreprise dans ton tableau de suivi (basé sur le SIRET)."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Déclencheur Hebdo (Lundi 9h)": {
+      "main": [[{ "node": "Liste Villes Cibles", "type": "main", "index": 0 }]]
+    },
+    "Liste Villes Cibles": {
+      "main": [[{ "node": "API La Bonne Boîte (Entreprises)", "type": "main", "index": 0 }]]
+    },
+    "API La Bonne Boîte (Entreprises)": {
+      "main": [[{ "node": "Séparer Entreprises (Items)", "type": "main", "index": 0 }]]
+    },
+    "Séparer Entreprises (Items)": {
+      "main": [[{ "node": "API Google Places (Site & Adresse)", "type": "main", "index": 0 }]]
+    },
+    "API Google Places (Site & Adresse)": {
+      "main": [[{ "node": "Fusionner Infos & Google Places", "type": "main", "index": 0 }]]
+    },
+    "Fusionner Infos & Google Places": {
+      "main": [[{ "node": "API Recherche Entreprises (Dirigeants)", "type": "main", "index": 0 }]]
+    },
+    "API Recherche Entreprises (Dirigeants)": {
+      "main": [[{ "node": "Extraire Dirigeant & Liens LinkedIn", "type": "main", "index": 0 }]]
+    },
+    "Extraire Dirigeant & Liens LinkedIn": {
+      "main": [[{ "node": "Enregistrer dans Google Sheets", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "REPLACE_WITH_YOUR_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
